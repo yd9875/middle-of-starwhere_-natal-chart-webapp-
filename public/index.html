@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6fc">
+  <meta name="description" content="당신이 태어난 순간의 하늘을 그려보고, 오늘의 별이 출생차트와 만나는 자리를 살펴보세요.">
+  <title>Middle of Starwhere · 나의 출생차트</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/qrcode.js" defer></script>
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <div class="milky-way" aria-hidden="true"></div>
+  <header class="header shell">
+    <a href="/" class="wordmark" id="brand" aria-label="Middle of Starwhere 홈"><span class="brand-icon" aria-hidden="true">✦</span><span>Middle of <em>Starwhere</em></span></a>
+    <nav aria-label="앱 메뉴">
+      <button class="nav-button help-button" id="guide-open"><span aria-hidden="true">?</span> 사용 안내</button>
+    </nav>
+  </header>
+  <main id="app" class="shell" aria-busy="true"><p class="initial-loading" role="status">별을 셀 준비를 하고 있어요…</p></main>
+  <footer class="footer shell"><span class="footer-brand">Middle of Starwhere</span><button id="data-open" class="text-button footer-info">출생 정보 보관 안내</button></footer>
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-top"><h2 id="dialog-title"></h2><form method="dialog"><button class="icon-button" aria-label="닫기">×</button></form></div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="announce" class="sr-only" role="status"></div>
+  <noscript>출생차트를 만들려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
+</body>
+</html>
