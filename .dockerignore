@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!server.mjs
+!data/
+!data/cities.tsv.gz
+!lib/
+!lib/**
+!public/
+!public/**
+!vendor/
+!vendor/astronomy.cjs
