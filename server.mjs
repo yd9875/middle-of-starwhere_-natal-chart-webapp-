@@ -9,7 +9,8 @@ import { isZone, todayIn, validDate } from './lib/time.mjs';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
-const cookieName = 'middle_of_starwhere';
+const cookieName = 'middle_of_starwhere_chart';
+const legacyCookieName = 'middle_of_starwhere';
 const units = new Set(['day', 'month', 'year']);
 const publicUrl = process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL) : null;
 if (publicUrl && !['http:', 'https:'].includes(publicUrl.protocol)) throw new Error('PUBLIC_URL must use HTTP or HTTPS.');
@@ -22,8 +23,8 @@ function sendJson(response, status, payload, extra = {}) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra }).end(JSON.stringify(payload));
 }
 
-function cookie(value, age) {
-  return `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${publicUrl?.protocol === 'https:' ? '; Secure' : ''}`;
+function cookie(name, value, age) {
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${publicUrl?.protocol === 'https:' ? '; Secure' : ''}`;
 }
 
 function normalizeProfile(input) {
@@ -38,8 +39,11 @@ function normalizeProfile(input) {
   return { nickname, date, time, place };
 }
 
-function readProfile(request) {
-  const value = request.headers.cookie?.split(/;\s*/).find(item => item.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+function readCookie(request, name) {
+  return request.headers.cookie?.split(/;\s*/).find(item => item.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+function readProfile(value) {
   try {
     return value ? normalizeProfile(JSON.parse(Buffer.from(value, 'base64url').toString())) : null;
   } catch {
@@ -75,19 +79,33 @@ async function api(request, response, url) {
     case 'GET /api/places':
       return sendJson(response, 200, { places: searchPlaces(url.searchParams.get('q') || '') });
     case 'GET /api/profile': {
-      const profile = readProfile(request);
-      return sendJson(response, 200, profile ? chartData(profile) : null);
+      const profile = readProfile(readCookie(request, cookieName));
+      const legacy = readCookie(request, legacyCookieName);
+      if (legacy === undefined) return sendJson(response, 200, profile ? chartData(profile) : null);
+      const previous = profile ? null : readProfile(legacy);
+      const data = profile ? chartData(profile) : previous ? { ...chartData(previous), needsStorageConsent: true } : null;
+      return sendJson(response, 200, data, { 'Set-Cookie': cookie(legacyCookieName, '', 0) });
     }
     case 'POST /api/profile': {
-      const profile = normalizeProfile(await readBody(request));
-      const value = Buffer.from(JSON.stringify(profile)).toString('base64url');
+      const input = await readBody(request);
+      const profile = normalizeProfile(input);
       const data = chartData(profile);
-      return sendJson(response, 200, data, { 'Set-Cookie': cookie(value, 31_536_000) });
+      if (input.saveChart === true) {
+        const value = Buffer.from(JSON.stringify(profile)).toString('base64url');
+        return sendJson(response, 200, data, { 'Set-Cookie': cookie(cookieName, value, 31_536_000) });
+      }
+      return sendJson(response, 200, data);
     }
     case 'DELETE /api/profile':
-      return sendJson(response, 200, { cleared: true }, { 'Set-Cookie': cookie('', 0) });
-    case 'GET /api/forecast': {
-      const profile = readProfile(request);
+      return sendJson(response, 200, { cleared: true }, { 'Set-Cookie': [cookie(cookieName, '', 0), cookie(legacyCookieName, '', 0)] });
+    case 'GET /api/forecast':
+    case 'POST /api/forecast': {
+      let profile;
+      try {
+        profile = request.method === 'POST' ? normalizeProfile(await readBody(request)) : readProfile(readCookie(request, cookieName));
+      } catch (error) {
+        return sendJson(response, 400, { error: error.message });
+      }
       if (!profile) return sendJson(response, 401, { error: '먼저 출생차트를 만들어 주세요.' });
       const unit = url.searchParams.get('unit');
       const date = url.searchParams.get('date');

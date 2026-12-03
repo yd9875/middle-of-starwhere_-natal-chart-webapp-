@@ -26,10 +26,26 @@ async function api(path, options = {}) {
   return payload;
 }
 
+function postJson(path, body, options = {}) {
+  return api(path, { ...options, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+
 function openDialog(title, html) {
   document.querySelector('#dialog-title').textContent = title;
   dialogBody.innerHTML = html;
   if (!dialog.open) dialog.showModal();
+}
+
+function askChartStorage() {
+  dialog.returnValue = '';
+  openDialog('출생차트 저장용 쿠키에 동의하시나요?', `
+    <p>동의하면 별명과 출생 정보를 이 브라우저의 쿠키에 1년 동안 저장해요. 같은 브라우저로 다음에 접속하면 저장된 출생차트를 바로 볼 수 있어요.</p>
+    <p>동의하지 않아도 지금 차트와 운세를 볼 수 있어요.</p>
+    <form method="dialog" class="dialog-actions">
+      <button class="button primary" value="save">동의하고 저장</button>
+      <button class="button soft" value="skip" autofocus>저장하지 않고 계속</button>
+    </form>`);
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
 }
 
 function navigate(path, replace = false) {
@@ -199,13 +215,15 @@ function bindBirthForm() {
       id: 'custom', label: document.querySelector('#custom-city').value,
       lat: document.querySelector('#latitude').valueAsNumber, lon: document.querySelector('#longitude').valueAsNumber, zone: document.querySelector('#custom-zone').value.trim(),
     };
+    const values = Object.fromEntries(new FormData(form));
+    const choice = await askChartStorage();
+    if (!choice || !form.isConnected) return;
     const submit = form.querySelector('[type="submit"]');
     submit.disabled = true;
     error.hidden = true;
     submit.textContent = '별의 자리를 계산하고 있어요…';
-    const values = Object.fromEntries(new FormData(form));
     try {
-      data = await api('/api/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, place }) });
+      data = await postJson('/api/profile', { ...values, place, saveChart: choice === 'save' });
       selectedDates = {};
       unit = 'day';
       navigate('/chart');
@@ -282,21 +300,28 @@ function openShare(canvas) {
   document.querySelector('#native-share')?.addEventListener('click', () => exportFile(true));
 }
 
+function renderReadingTopic(title, content, className = '') {
+  return `<details class="panel reading-topic${className ? ` ${className}` : ''}">
+    <summary>${escape(title)}<span aria-hidden="true" class="topic-chevron"></span></summary>
+    <div class="reading-topic-content">${content}</div>
+  </details>`;
+}
+
 function renderDetailedReading(chapters) {
-  return `<div class="story-reading">${chapters.map((chapter, index) => `
-    <section class="story-chapter${index === chapters.length - 1 ? ' story-finale' : ''}">
-      <h2>${index < chapters.length - 1 ? `<span class="chapter-number" aria-hidden="true">${index + 1}</span>` : ''}${escape(chapter.title)}</h2>
-      <div class="story-cards">${chapter.sections.map(section => {
-        const title = section.title ? `<h3>${escape(section.title)}</h3>` : '';
-        const role = section.role ? `<p class="story-role">${escape(section.role)}</p>` : '';
-        const paragraphs = (section.paragraphs || []).filter(Boolean).map(line => `<p>${escape(line)}</p>`).join('');
-        const items = (section.items || []).filter(Boolean);
-        const list = items.length ? `<ul>${items.map(line => `<li>${escape(line)}</li>`).join('')}</ul>` : '';
-        const takeaway = section.takeaway ? `<p class="story-takeaway"><span>한 줄 요약</span><strong>${escape(section.takeaway)}</strong></p>` : '';
-        const header = title ? `<div class="story-card-top">${section.key ? `<span class="planet-icon" aria-hidden="true">${glyphs[section.key]}</span>` : ''}<div>${role}${title}</div></div>` : '';
-        return `<article class="panel story-card">${header}${paragraphs}${list}${takeaway}</article>`;
-      }).join('')}</div>
-    </section>`).join('')}</div>`;
+  return chapters.map((chapter, index) => {
+    const cards = `<div class="story-cards">${chapter.sections.map(section => {
+      const title = section.title ? `<h3>${escape(section.title)}</h3>` : '';
+      const role = section.role ? `<p class="story-role">${escape(section.role)}</p>` : '';
+      const paragraphs = (section.paragraphs || []).filter(Boolean).map(line => `<p>${escape(line)}</p>`).join('');
+      const items = (section.items || []).filter(Boolean);
+      const list = items.length ? `<ul>${items.map(line => `<li>${escape(line)}</li>`).join('')}</ul>` : '';
+      const takeaway = section.takeaway ? `<p class="story-takeaway"><span>한 줄 요약</span><strong>${escape(section.takeaway)}</strong></p>` : '';
+      const header = title ? `<div class="story-card-top">${section.key ? `<span class="planet-icon" aria-hidden="true">${glyphs[section.key]}</span>` : ''}<div>${role}${title}</div></div>` : '';
+      return `<article class="panel story-card">${header}${paragraphs}${list}${takeaway}</article>`;
+    }).join('')}</div>`;
+    if (index === 0) return `<section class="story-chapter"><h2>${escape(chapter.title)}</h2>${cards}</section>`;
+    return renderReadingTopic(chapter.title, cards, index === chapters.length - 1 ? 'story-finale' : '');
+  }).join('');
 }
 
 function renderReading() {
@@ -305,10 +330,12 @@ function renderReading() {
     <div class="view-nav">${backButton}</div>
     <header class="page-heading"><span class="heading-star" aria-hidden="true">☽</span><h1 tabindex="-1">${named()}의 출생차트 해석</h1><p>태어난 순간의 별이 성격과 관계, 일상에서 어떻게 함께 드러나는지 살펴보아요.</p></header>
     ${limits(data.chart) ? `<p class="notice">${limits(data.chart)}</p>` : ''}
-    ${renderDetailedReading(reading.detailed)}
-    <section class="reading-section"><h2>태양, 달, 상승점</h2><div class="reading-grid three-cards">${reading.bigThree.map(item => `<article class="panel reading-card"><span class="planet-icon" aria-hidden="true">${glyphs[item.key]}</span><p class="reading-label">${item.name} · ${item.value}</p><p>${item.text}</p></article>`).join('')}</div></section>
-    <section class="reading-section"><h2>내 차트의 배치</h2><div class="reading-grid">${reading.placements.map(item => `<article class="panel reading-card"><p class="reading-label">${item.label}</p><h3>${item.title}</h3><p>${item.text}</p></article>`).join('')}</div></section>
-    <section class="reading-section"><h2>차트에서 만나는 각도</h2>${reading.links.length ? `<div class="reading-grid">${reading.links.map(item => `<article class="panel reading-card"><p class="reading-label">${item.glyph} <span lang="en">${item.english}</span>${data.chart.exact ? ` · 오차 ${item.orb.toFixed(1)}°` : ''}</p><h3>${item.title}</h3><p>${item.text}</p></article>`).join('')}</div>` : '<p>확인 가능한 배치에서 주요 각도를 찾지 못했어요.</p>'}</section>
+    <div class="story-reading">
+      ${renderDetailedReading(reading.detailed)}
+      ${renderReadingTopic('태양, 달, 상승점', `<div class="reading-grid three-cards">${reading.bigThree.map(item => `<article class="panel reading-card"><span class="planet-icon" aria-hidden="true">${glyphs[item.key]}</span><p class="reading-label">${item.name} · ${item.value}</p><p>${item.text}</p></article>`).join('')}</div>`)}
+      ${renderReadingTopic('내 차트의 배치', `<div class="reading-grid">${reading.placements.map(item => `<article class="panel reading-card"><p class="reading-label">${item.label}</p><h3>${item.title}</h3><p>${item.text}</p></article>`).join('')}</div>`)}
+      ${renderReadingTopic('차트에서 만나는 각도', reading.links.length ? `<div class="reading-grid">${reading.links.map(item => `<article class="panel reading-card"><p class="reading-label">${item.glyph} <span lang="en">${item.english}</span>${data.chart.exact ? ` · 오차 ${item.orb.toFixed(1)}°` : ''}</p><h3>${item.title}</h3><p>${item.text}</p></article>`).join('')}</div>` : '<p>확인 가능한 배치에서 주요 각도를 찾지 못했어요.</p>')}
+    </div>
     <div class="bottom-actions"><button class="button primary" data-go="/forecast">운세 보기</button>${resetButton}</div>
   </div>`;
 }
@@ -371,7 +398,7 @@ async function showForecast(refreshClock = false) {
       picker.querySelector(`[data-step="${button.dataset.step}"]`)?.focus();
     });
     picker.querySelector('.current-period').addEventListener('click', () => { delete selectedDates[unit]; showForecast(true); });
-    const payload = await api(`/api/forecast?${new URLSearchParams({ unit, date: selected, zone })}`, { signal });
+    const payload = await postJson(`/api/forecast?${new URLSearchParams({ unit, date: selected, zone })}`, data.profile, { signal });
     if (signal.aborted) return;
     result.innerHTML = `<div class="forecast-grid ${unit === 'year' ? 'forecast-year' : ''}">${payload.periods.map(period => forecastCard(period, today)).join('')}</div>`;
   } catch (problem) {
@@ -401,7 +428,7 @@ function forecastCard(period, today) {
 }
 
 document.querySelector('#guide-open').addEventListener('click', () => openDialog('사용 안내', '<p>별명과 생년월일을 입력하면 태어난 때의 하늘을 그릴 수 있어요. 시각과 도시를 입력하면 상승점과 12개 하우스가 더해져요.</p><p>출생차트는 열대 황도와 홀사인 하우스를 기준으로 그려요. 운세는 보고 싶은 기간의 천체와 내 출생차트가 이루는 각도를 풀이해요.</p>'));
-document.querySelector('#data-open').addEventListener('click', () => openDialog('출생 정보 보관 안내', '<p>이 브라우저의 쿠키에 별명과 출생 정보를 1년 동안 보관해요. 다음에 열면 저장된 출생차트를 바로 볼 수 있어요.</p><p>‘처음부터 다시 시작’을 누르거나 브라우저에서 이 사이트의 쿠키를 지우면 저장된 정보가 삭제돼요.</p>'));
+document.querySelector('#data-open').addEventListener('click', () => openDialog('출생 정보 보관 안내', '<p>차트 저장에 동의하면 이 브라우저의 쿠키에 별명과 출생 정보를 1년 동안 보관해요. 같은 브라우저로 다시 접속하면 저장된 출생차트를 바로 볼 수 있어요.</p><p>‘처음부터 다시 시작’을 누르거나 브라우저에서 이 사이트의 쿠키를 지우면 저장된 정보가 삭제돼요.</p>'));
 document.querySelector('#brand').addEventListener('click', event => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -426,7 +453,17 @@ app.addEventListener('click', async event => {
 window.addEventListener('popstate', () => render(true));
 
 const [saved, serverClock] = await Promise.allSettled([api('/api/profile'), api('/api/clock')]);
-if (saved.status === 'fulfilled') data = saved.value;
 if (serverClock.status === 'fulfilled') clock = serverClock.value;
+if (saved.status === 'fulfilled') {
+  const previous = saved.value;
+  if (previous?.needsStorageConsent && await askChartStorage() === 'save') {
+    try {
+      await postJson('/api/profile', { ...previous.profile, saveChart: true });
+    } catch {
+      openDialog('출생차트 저장 실패', '<p>저장하는 중에 문제가 생겼어요. 지금 열린 화면에서 차트와 운세를 계속 볼 수 있어요.</p>');
+    }
+  }
+  data = previous;
+}
 if (data && location.pathname !== '/chart') history.replaceState({}, '', '/chart');
 render();
